@@ -73,11 +73,12 @@ main{padding:12px 8px 24px;display:flex;justify-content:center}
 </head>
 <body>
 <header>
- <strong>Progol Revancha <span id="concursoTxt">2362</span> editable · V2.2 PWA</strong>
+ <strong>Progol Revancha <span id="concursoTxt">2362</span> editable · V2.3 PWA</strong>
  <small>Selecciona 1, 2 o 3 opciones por partido para jugar sencillas, dobles o triples. Toca de nuevo para desmarcar.</small>
  <label style="display:flex;align-items:center;gap:8px;margin:10px 0 2px;font-size:14px;font-weight:700;color:#fff">Número de concurso:
   <input id="concurso" type="text" inputmode="numeric" maxlength="6" value="2362" aria-label="Número de concurso" style="width:90px;padding:8px 10px;font-size:16px;font-weight:700;border:2px solid #c9d3e3;border-radius:8px;color:#98104e;background:#fff;font-family:inherit">
  </label>
+ <small id="ocrStatus" role="status" aria-live="polite" style="display:block;color:#fff">Verifica que el número coincida con el boleto.</small>
  <div class="actions">
   <button class="action" type="button" onclick="document.getElementById('imagePicker').click()">Cambiar imagen de Progol</button>
   <button class="action" id="saveTemplateBtn" type="button" onclick="saveUpdatedTemplate()" style="background:#16a34a;color:#fff" hidden="">💾 Guardar archivo con esta imagen</button>
@@ -1176,6 +1177,7 @@ async function saveAsPdf() {
 
 // Guarda una copia HTML limpia de este archivo con la imagen nueva incorporada.
 async function saveUpdatedTemplate() {
+  if(!/^\d{4}$/.test(concursoInput.value)){alert("Escribe el número de concurso antes de guardar.");return;}
   try {
     const clone = document.documentElement.cloneNode(true);
     // Imagen actual (la ya ajustada al boleto)
@@ -1185,6 +1187,7 @@ async function saveUpdatedTemplate() {
     clone.querySelectorAll('.flash,.falta,.selected').forEach(el => el.classList.remove('flash','falta','selected'));
     // Datos del participante en blanco
     clone.querySelector('#concurso').setAttribute('value', concursoInput.value);
+    clone.querySelector('#ocrStatus').textContent='Verifica que el número coincida con el boleto.';
     ['pName','pPhone'].forEach(id => { const e = clone.querySelector('#' + id); if (e) { e.removeAttribute('value'); e.classList.remove('bad-input'); } });
     const btn = clone.querySelector('#saveTemplateBtn'); if (btn) btn.setAttribute('hidden', '');
     const html = '<!doctype html>\n' + clone.outerHTML;
@@ -1214,18 +1217,39 @@ function actualizarConcurso() {
 }
 concursoInput.addEventListener('input', () => { actualizarConcurso(); saveTemplateButton.hidden = false; });
 actualizarConcurso();
-let ocrGeneration=0;
+let ocrGeneration=0, ocrLoader;
+const ocrStatus=document.getElementById('ocrStatus');
+concursoInput.addEventListener('input',()=>{++ocrGeneration;ocrStatus.textContent='Número manual: verifica que coincida con el boleto.';});
+function loadOCR(){
+ if(window.Tesseract)return Promise.resolve();
+ if(!ocrLoader)ocrLoader=new Promise((resolve,reject)=>{const el=document.createElement('script');el.src='https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js';el.onload=resolve;el.onerror=()=>{el.remove();reject(new Error('OCR'));};document.head.appendChild(el);}).catch(e=>{ocrLoader=null;throw e;});
+ return ocrLoader;
+}
 async function detectarConcurso(data, filename){
  const generation=++ocrGeneration;
- const before=concursoInput.value;
+ concursoInput.value='';actualizarConcurso();
+ ocrStatus.textContent='Detectando número de concurso…';
+ let worker;
  try {
-  if(!window.Tesseract) await new Promise((resolve,reject)=>{const el=document.createElement('script');el.src='https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js';el.onload=resolve;el.onerror=reject;document.head.appendChild(el);});
-  const result=await Tesseract.recognize(data,'spa');
-  const match=result.data.text.match(/concurso\s*[:#.-]?\s*(\d{4,6})/i);
-  if(generation!==ocrGeneration || concursoInput.value!==before)return;
-  if(match){concursoInput.value=match[1];actualizarConcurso();showToast('Concurso detectado: '+match[1]+'. Verifica el número.','ok',5000);}
-  else showToast('Verifica o escribe manualmente el número de concurso.','warn',5000);
- }catch(e){if(generation===ocrGeneration)showToast('OCR no disponible. Escribe el número de concurso manualmente.','warn',5000);}
+  await loadOCR();
+  const img=new Image();img.src=data;await img.decode();
+  worker=await Tesseract.createWorker('eng');
+  const regions=[[.47,.165,.21,.055],[.08,.155,.65,.075]];
+  for(let i=0;i<regions.length;i++){
+   if(generation!==ocrGeneration)return;
+   const [x,y,w,h]=regions[i],c=document.createElement('canvas');
+   c.width=Math.round(w*1800);c.height=Math.round(h*img.naturalHeight/img.naturalWidth*1800);
+   const ctx=c.getContext('2d');ctx.drawImage(img,x*img.naturalWidth,y*img.naturalHeight,w*img.naturalWidth,h*img.naturalHeight,0,0,c.width,c.height);
+   const pixels=ctx.getImageData(0,0,c.width,c.height);for(let j=0;j<pixels.data.length;j+=4){const v=pixels.data[j]*.299+pixels.data[j+1]*.587+pixels.data[j+2]*.114;const q=Math.max(0,Math.min(255,(v-75)*1.7));pixels.data[j]=pixels.data[j+1]=pixels.data[j+2]=q;}ctx.putImageData(pixels,0,0);
+   await worker.setParameters({tessedit_pageseg_mode:'7',tessedit_char_whitelist:i===0?'0123456789':''});
+   const {data:r}=await worker.recognize(c);
+   const match=i===0?r.text.trim().match(/^(\d{4})$/):r.text.match(/concurso\s*[:#.-]?\s*(\d{4})\b/i);
+   if(generation!==ocrGeneration)return;
+   if(match&&r.confidence>=55){concursoInput.value=match[1];actualizarConcurso();ocrStatus.textContent='Concurso detectado: '+match[1]+'. Verifica que coincida con el boleto.';return;}
+  }
+  if(generation===ocrGeneration)ocrStatus.textContent='No se reconoció el número. Escríbelo manualmente.';
+ }catch(e){if(generation===ocrGeneration)ocrStatus.textContent='OCR no disponible. Escribe el número manualmente.';}
+ finally{if(worker)await worker.terminate().catch(()=>{});}
 }
 if('serviceWorker' in navigator && location.protocol==='https:') navigator.serviceWorker.register('./sw.js').catch(console.warn);
 </script>
