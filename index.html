@@ -7,7 +7,7 @@
 <style>
 *{box-sizing:border-box}
 body{margin:0;padding-bottom:env(safe-area-inset-bottom,0px);background:#eef1f5;font-family:Arial,sans-serif;color:#172033}
-header{position:sticky;top:0;z-index:5;background:#98104e;color:white;padding:10px 12px;box-shadow:0 2px 8px #0002}
+header{position:relative;z-index:5;background:#98104e;color:white;padding:10px 12px;box-shadow:0 2px 8px #0002}
 header strong{display:block;font-size:16px}
 header small{display:block;font-size:12px;opacity:.9;margin-top:3px}
 .actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:9px}
@@ -16,7 +16,7 @@ button.action.secondary{background:#dce6f8}
 main{padding:12px 8px 24px;display:flex;justify-content:center}
 .ticket{position:relative;width:min(100%,470px);line-height:0;box-shadow:0 2px 12px #0002;background:white}
 .ticket img{display:block;width:100%;height:auto;user-select:none;-webkit-user-drag:none}
-.pick{position:absolute;transform:translate(-50%,-50%);width:4.6%;height:1.35%;min-height:0;border:0;border-radius:2px;background:rgba(255,255,255,.05);padding:0;display:flex;align-items:center;justify-content:center;color:transparent;z-index:2;touch-action:manipulation}
+.pick{position:absolute;transform:translate(-50%,-50%);width:8.2%;height:1.65%;min-height:0;border:0;border-radius:2px;background:rgba(255,255,255,.05);padding:0;display:flex;align-items:center;justify-content:center;color:transparent;z-index:2;touch-action:manipulation}
 .pick::after{content:"";position:absolute;inset:0;border:1px solid rgba(25,25,25,.04);border-radius:2px}
 .pick.selected{background:#075be8;color:white;box-shadow:0 0 0 1px #0648b7 inset}
 .pick.selected::after{border:1px solid #003fa8}
@@ -65,6 +65,10 @@ main{padding:12px 8px 24px;display:flex;justify-content:center}
 .player small{display:block;margin-top:8px;font-size:12px;color:#536174;line-height:1.35}
 @media print{.player{display:none!important}}
 .action[hidden]{display:none!important}
+header{padding-top:calc(10px + env(safe-area-inset-top,0px))}
+.pick{border-radius:0}
+.pick::before{content:"";position:absolute;inset:-2px -4px}
+#saveTemplateBtn{display:none!important}
 </style>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
@@ -73,23 +77,23 @@ main{padding:12px 8px 24px;display:flex;justify-content:center}
 </head>
 <body>
 <header>
- <strong>Progol Revancha <span id="concursoTxt">2362</span> editable · V2.3 PWA</strong>
+ <strong>Progol Revancha <span id="concursoTxt">2362</span> editable · V3.0 CLOUD ADMIN</strong>
  <small>Selecciona 1, 2 o 3 opciones por partido para jugar sencillas, dobles o triples. Toca de nuevo para desmarcar.</small>
- <label style="display:flex;align-items:center;gap:8px;margin:10px 0 2px;font-size:14px;font-weight:700;color:#fff">Número de concurso:
+ <label id="adminNumber" hidden style="display:none;align-items:center;gap:8px;margin:10px 0 2px;font-size:14px;font-weight:700;color:#fff">Número de concurso:
   <input id="concurso" type="text" inputmode="numeric" maxlength="6" value="2362" aria-label="Número de concurso" style="width:90px;padding:8px 10px;font-size:16px;font-weight:700;border:2px solid #c9d3e3;border-radius:8px;color:#98104e;background:#fff;font-family:inherit">
  </label>
  <small id="ocrStatus" role="status" aria-live="polite" style="display:block;color:#fff">Verifica que el número coincida con el boleto.</small>
  <div class="actions">
-  <button class="action" type="button" onclick="document.getElementById('imagePicker').click()">Cambiar imagen de Progol</button>
-  <button class="action" id="saveTemplateBtn" type="button" onclick="saveUpdatedTemplate()" style="background:#16a34a;color:#fff" hidden="">💾 Guardar archivo con esta imagen</button>
+  <button id="adminImage" hidden class="action" type="button" onclick="document.getElementById('imagePicker').click()">Cambiar imagen de Progol</button>
+  <button class="action" id="saveTemplateBtn" type="button" onclick="saveUpdatedTemplate()" style="background:#16a34a;color:#fff" hidden="">Guardar archivo con esta imagen</button>
   <button class="action" type="button" onclick="saveAsPdf()">Compartir / Guardar PDF</button>
    <button class="action" type="button" onclick="saveAsImage()">Compartir / Guardar imagen</button>
    <button class="action secondary" type="button" onclick="imprimirBoleto()">Imprimir</button>
   <button class="action secondary" onclick="clearAll()">Limpiar selección</button>
-  <input id="imagePicker" type="file" accept="image/*" hidden="">
+  <button id="publish" hidden class="action" style="background:#16803d;color:white">Publicar boleto para todos</button><button id="adminLogin" class="action secondary">Administrador</button><input id="imagePicker" type="file" accept="image/*" hidden="">
  </div>
  <small style="display:block;margin-top:8px;line-height:1.35;color:#e8efff">iPhone: para guardar en Fotos o Archivos, abre este archivo en Safari (no dentro de WhatsApp o ChatGPT) y usa Compartir / Guardar. El costo se incluye al pie de la imagen y del PDF.</small>
-</header>
+<small id="cloudStatus" role="status">Consultando boleto publicado…</small></header>
 <section class="player"><div class="box">
  <h2>Datos del participante</h2>
  <label for="pName">Nombre completo</label>
@@ -841,6 +845,7 @@ const AutoFit = (function () {
 // Permite elegir una imagen desde el celular o la computadora.
 // La imagen se acomoda sola al marco del boleto original (tamaño, recorte, márgenes, inclinación),
 // así las casillas siempre coinciden sin tener que medir ni recortar a mano.
+let imageLoading = false;
 const imagePicker = document.getElementById('imagePicker');
 const ticketImage = document.getElementById('ticketImage');
 const saveTemplateButton = document.getElementById('saveTemplateBtn');
@@ -871,9 +876,10 @@ imagePicker.addEventListener('change', async () => {
     imagePicker.value = '';
     return;
   }
+  imageLoading = true;
   let dataUrl;
   try { dataUrl = await readFileAsDataURL(file); }
-  catch (e) { alert('No se pudo cargar la imagen. Intenta nuevamente.'); imagePicker.value = ''; return; }
+  catch (e) { imageLoading = false; alert('No se pudo cargar la imagen. Intenta nuevamente.'); imagePicker.value = ''; return; }
 
   showToast('Ajustando la imagen al boleto…', 'info', 60000);
   await new Promise(r => setTimeout(r, 50));          // deja que se pinte el aviso antes del cálculo
@@ -891,12 +897,13 @@ imagePicker.addEventListener('change', async () => {
   currentImageData = (fitted && fitted.ok) ? fitted.dataUrl : dataUrl;
   ticketImage.src = currentImageData;
   try { await ticketImage.decode(); } catch (e) {}
-  saveTemplateButton.hidden = false;
+  saveTemplateButton.hidden = true;
   clearAll();
   imagePicker.value = '';
+  imageLoading = false;
 
   if (fitted && fitted.ok && fitted.conf >= AutoFit.GOOD_CONF) {
-    showToast('Imagen ajustada ✔ Revisa los recuadros azules. Para conservarla, toca “Guardar archivo con esta imagen”.', 'ok', 5500);
+    showToast('Imagen ajustada ✔ Revisa los recuadros azules. Para compartirla, toca “Publicar boleto para todos”.', 'ok', 5500);
     flashPicks();
   } else if (fitted && fitted.ok) {
     showToast('Ajusté la imagen, pero con poca seguridad. Revisa con cuidado que los recuadros azules coincidan con los casilleros. Si no coinciden, usa una foto o captura más recta y completa del boleto.', 'warn', 9000);
@@ -1215,7 +1222,7 @@ function actualizarConcurso() {
   concursoTxt.textContent = n;
   document.title = 'Progol Revancha ' + n + ' – Fin de Semana';
 }
-concursoInput.addEventListener('input', () => { actualizarConcurso(); saveTemplateButton.hidden = false; });
+concursoInput.addEventListener('input', () => { actualizarConcurso(); saveTemplateButton.hidden = true; });
 actualizarConcurso();
 let ocrGeneration=0, ocrLoader;
 const ocrStatus=document.getElementById('ocrStatus');
@@ -1254,4 +1261,5 @@ async function detectarConcurso(data, filename){
 if('serviceWorker' in navigator && location.protocol==='https:') navigator.serviceWorker.register('./sw.js').catch(console.warn);
 </script>
 
+<script type="module" src="./cloud.js"></script>
 </body></html>
